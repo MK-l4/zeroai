@@ -1,0 +1,12 @@
+name = "zeroai"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "zeroai"
+database_id = "b031dc49-602f-4991-b2ef-60ca2e2f44f8"
+
+[ai]
+binding = "AI"
