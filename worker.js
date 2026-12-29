@@ -1,14 +1,15 @@
 // Cloudflare Worker: Telegram AI Bot (zerosub)
-// Токен и внешний API-ключ хранятся в секретах, НЕ в коде.
-// Установка секретов:
-//   npx wrangler secret put BOT_TOKEN
-//   npx wrangler secret put EXTERNAL_API_KEY   (опционально)
+// Секреты: npx wrangler secret put BOT_TOKEN
+// Привязка AI в wrangler.toml: [ai] binding = "AI"
 
 const TG_API = "https://api.telegram.org/bot";
 
 export default {
   async fetch(request, env) {
-    if (request.method !== "POST") {
+    const url = new URL(request.url);
+
+    // Health-check для проверки в браузере
+    if (request.method === "GET") {
       return new Response("OK", { status: 200 });
     }
 
@@ -26,6 +27,12 @@ export default {
     const botToken = env.BOT_TOKEN;
 
     try {
+      // /start
+      if (message.text === "/start") {
+        await sendMessage(botToken, chatId, "Привет! Отправь текст — пришлю ответ файлом. Отправь фото или видео — опишу.");
+        return new Response("OK", { status: 200 });
+      }
+
       // 1. Текст → ИИ отвечает → отправляем файл
       if (message.text) {
         const answer = await askAI(env, message.text);
@@ -46,7 +53,6 @@ export default {
       }
 
       // 3. Видео → описание (без файла)
-      // Workers AI не распознаёт видео; обрабатываем только подпись
       if (message.video) {
         const caption = message.caption || "";
         const prompt = caption
@@ -69,64 +75,41 @@ export default {
 
 // ============ ИИ ============
 
-// Основной движок: Workers AI (бесплатно, без ключа)
 async function askAI(env, prompt) {
-  // Если задан внешний ключ — можно переключиться на внешний API
-  if (env.EXTERNAL_API_KEY) {
-    return await askExternalAPI(env, prompt);
-  }
-
-  const response = await env.AI.run("@cf/meta/llama-3.1-8b-instruct", {
-    messages: [
-      { role: "system", content: "Ты полезный ассистент. Отвечай на русском языке." },
-      { role: "user", content: prompt },
-    ],
-  });
-  return response.response || "Не удалось получить ответ.";
-}
-
-// Заглушка для внешнего API (замените на нужный провайдер)
-async function askExternalAPI(env, prompt) {
-  // Пример для OpenRouter — раскомментируйте и укажите модель
-  // const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-  //   method: "POST",
-  //   headers: {
-  //     "Content-Type": "application/json",
-  //     "Authorization": `Bearer ${env.EXTERNAL_API_KEY}`,
-  //   },
-  //   body: JSON.stringify({
-  //     model: "meta-llama/llama-3.1-8b-instruct:free",
-  //     messages: [{ role: "user", content: prompt }],
-  //   }),
-  // });
-  // const data = await res.json();
-  // return data.choices?.[0]?.message?.content || "Нет ответа";
-
-  return await askAI(env, prompt); // запасной вариант
-}
-
-async function askAIWithImage(env, prompt, imageBase64) {
-  // Clef 2 — мультимодальная модель Workers AI
   try {
-    const response = await env.AI.run("@cf/cloudflare/clef-2", {
-      model: "clef-2",
-      state: prompt,
-      images: [`data:image/jpeg;base64,${imageBase64}`],
-      questions: {
-        description: {
-          type: "noul",
-          instructions: "Опиши подробно, что изображено на этом фото.",
-        },
-      },
+    // Стабильная бесплатная модель Workers AI
+    const response = await env.AI.run("@cf/meta/llama-3.2-3b-instruct", {
+      messages: [
+        { role: "system", content: "Ты полезный ассистент. Отвечай на русском языке." },
+        { role: "user", content: prompt },
+      ],
     });
-    return (
-      "Описание изображения: " +
-      JSON.stringify(response.answers?.description || response)
-    );
-  } catch {
+    return response.response || "Не удалось получить ответ.";
+  } catch (e) {
+    console.error("AI error:", e);
+    return "Ошибка ИИ: " + (e.message || String(e));
+  }
+}
+
+// Для изображений: Workers AI не имеет надёжной модели описания изображений в бесплатном тарифе.
+// Используем текстовую модель с описанием подписи, чтобы не падать.
+async function askAIWithImage(env, prompt, imageBase64) {
+  // Пробуем модель для изображений, если не получится — откатываемся к тексту
+  try {
+    const response = await env.AI.run("@cf/llava-hf/llava-1.5-7b-hf", {
+      image: [...new Uint8Array(await (await fetch(
+        `data:image/jpeg;base64,${imageBase64}`
+      )).arrayBuffer())],
+      prompt: prompt,
+      max_tokens: 512,
+    });
+    return response.description || response.response || "Не удалось описать изображение.";
+  } catch (e) {
+    console.error("Vision error:", e);
+    // Откат: текстовый ответ на основе подписи
     return await askAI(
       env,
-      `Пользователь отправил фото. Подпись: ${prompt}. Дай полезный ответ.`
+      `Пользователь отправил фото. Подпись: ${prompt}. Дай полезный ответ. (Модель описания изображений временно недоступна.)`
     );
   }
 }
