@@ -1,6 +1,6 @@
 // Cloudflare Worker: Telegram AI Bot (zerosub)
 // Секреты: npx wrangler secret put BOT_TOKEN
-// Привязка AI в wrangler.toml: [ai] binding = "AI"
+// Привязка AI: [ai] binding = "AI"
 
 const TG_API = "https://api.telegram.org/bot";
 
@@ -31,20 +31,20 @@ export default {
 
       // 1. Текст
       if (message.text) {
+        await sendHourglass(botToken, chatId);
         const answer = await askAI(env, message.text);
 
-        // Короткий вопрос (≤ 15 символов) — отвечаем без файла
         if (message.text.trim().length <= 15) {
           await sendMessage(botToken, chatId, answer);
         } else {
-          // Длинный вопрос — отправляем файл, только ответ, без лишних слов
           await sendDocument(botToken, chatId, answer, "answer.txt");
         }
         return new Response("OK", { status: 200 });
       }
 
-      // 2. Фото → Gemma 4 (поддерживает изображения)
+      // 2. Фото
       if (message.photo && message.photo.length > 0) {
+        await sendHourglass(botToken, chatId);
         const largest = message.photo[message.photo.length - 1];
         const caption = message.caption || "Опиши это изображение подробно";
         const imageUrl = await getFileUrl(botToken, largest.file_id);
@@ -54,8 +54,9 @@ export default {
         return new Response("OK", { status: 200 });
       }
 
-      // 3. Видео → Workers AI не поддерживает видео, отвечаем по подписи
+      // 3. Видео
       if (message.video) {
+        await sendHourglass(botToken, chatId);
         const caption = message.caption || "";
         const prompt = caption
           ? `Пользователь отправил видео с подписью: "${caption}". Дай полезный ответ.`
@@ -75,11 +76,31 @@ export default {
   },
 };
 
+// ============ Анимация "песочные часы" ============
+// Подставьте сюда file_id GIF с песочными часами, чтобы отправлять анимацию как на скриншоте.
+// Пока используется запасной вариант — обычный эмодзи ⏳.
+const HOURGLASS_FILE_ID = ""; // например: "CgACAgIAAxkBAAI..."
+
+async function sendHourglass(token, chatId) {
+  if (HOURGLASS_FILE_ID) {
+    await fetch(`${TG_API}${token}/sendAnimation`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ chat_id: chatId, animation: HOURGLASS_FILE_ID }),
+    });
+  } else {
+    await fetch(`${TG_API}${token}/sendMessage`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ chat_id: chatId, text: "⏳" }),
+    });
+  }
+}
+
 // ============ ИИ ============
 
 async function askAI(env, prompt) {
   try {
-    // Gemma 4 26B A4B — бесплатная, поддерживает изображения, контекст 256K [citation:1][citation:12]
     const response = await env.AI.run("@cf/google/gemma-4-26b-a4b-it", {
       messages: [
         { role: "system", content: "Ты полезный ассистент. Отвечай на русском языке, кратко и по делу." },
@@ -95,7 +116,6 @@ async function askAI(env, prompt) {
 
 async function askAIWithImage(env, prompt, imageBase64) {
   try {
-    // Gemma 4 поддерживает изображения [citation:12]
     const response = await env.AI.run("@cf/google/gemma-4-26b-a4b-it", {
       messages: [
         {
