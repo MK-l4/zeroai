@@ -77,9 +77,8 @@ export default {
 };
 
 // ============ Анимация "песочные часы" ============
-// Подставьте сюда file_id GIF с песочными часами, чтобы отправлять анимацию как на скриншоте.
-// Пока используется запасной вариант — обычный эмодзи ⏳.
-const HOURGLASS_FILE_ID = ""; // например: "CgACAgIAAxkBAAI..."
+// Вставьте сюда file_id вашей GIF-анимации с песочными часами (если есть)
+const HOURGLASS_FILE_ID = "";
 
 async function sendHourglass(token, chatId) {
   if (HOURGLASS_FILE_ID) {
@@ -99,15 +98,51 @@ async function sendHourglass(token, chatId) {
 
 // ============ ИИ ============
 
+// Универсальное извлечение текста из ответа разных моделей
+function extractText(res) {
+  if (!res) return "";
+  // Gemma / Llama / Qwen / Mistral: { response: "..." }
+  if (typeof res.response === "string" && res.response.trim()) {
+    return res.response;
+  }
+  // gpt-oss / OpenAI-совместимый формат: { choices: [{ message: { content: "..." } }] }
+  if (res.choices && res.choices[0] && res.choices[0].message) {
+    const c = res.choices[0].message.content;
+    if (typeof c === "string" && c.trim()) return c;
+  }
+  // Responses-style: { output_text: "..." }
+  if (typeof res.output_text === "string" && res.output_text.trim()) {
+    return res.output_text;
+  }
+  // output array
+  if (Array.isArray(res.output)) {
+    for (const item of res.output) {
+      if (item.content && Array.isArray(item.content)) {
+        for (const part of item.content) {
+          if (part.text && part.text.trim()) return part.text;
+        }
+      }
+    }
+  }
+  // Fallback: stringify (последний резерв)
+  try {
+    return JSON.stringify(res);
+  } catch {
+    return "";
+  }
+}
+
 async function askAI(env, prompt) {
   try {
+    // Gemma 4 26B A4B: бесплатная, поддерживает изображения, контекст 256K [citation:6]
     const response = await env.AI.run("@cf/google/gemma-4-26b-a4b-it", {
       messages: [
         { role: "system", content: "Ты полезный ассистент. Отвечай на русском языке, кратко и по делу." },
         { role: "user", content: prompt },
       ],
     });
-    return response.response || "Не удалось получить ответ.";
+    const text = extractText(response);
+    return text || "Не удалось получить ответ.";
   } catch (e) {
     console.error("AI error:", e);
     return "Ошибка ИИ: " + (e.message || String(e));
@@ -127,7 +162,8 @@ async function askAIWithImage(env, prompt, imageBase64) {
         },
       ],
     });
-    return response.response || "Не удалось описать изображение.";
+    const text = extractText(response);
+    return text || "Не удалось описать изображение.";
   } catch (e) {
     console.error("Vision error:", e);
     return await askAI(env, `Пользователь отправил фото. Подпись: ${prompt}. Дай полезный ответ.`);
