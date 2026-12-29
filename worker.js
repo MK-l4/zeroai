@@ -6,8 +6,6 @@ const TG_API = "https://api.telegram.org/bot";
 
 export default {
   async fetch(request, env) {
-    const url = new URL(request.url);
-
     // Health-check для проверки в браузере
     if (request.method === "GET") {
       return new Response("OK", { status: 200 });
@@ -77,8 +75,8 @@ export default {
 
 async function askAI(env, prompt) {
   try {
-    // Стабильная бесплатная модель Workers AI
-    const response = await env.AI.run("@cf/meta/llama-3.2-3b-instruct", {
+    // Замена упразднённой llama-3.2-3b-instruct на llama-3.3-70b-instruct-fp8-fast
+    const response = await env.AI.run("@cf/meta/llama-3.3-70b-instruct-fp8-fast", {
       messages: [
         { role: "system", content: "Ты полезный ассистент. Отвечай на русском языке." },
         { role: "user", content: prompt },
@@ -91,15 +89,18 @@ async function askAI(env, prompt) {
   }
 }
 
-// Для изображений: Workers AI не имеет надёжной модели описания изображений в бесплатном тарифе.
-// Используем текстовую модель с описанием подписи, чтобы не падать.
+// Для изображений: замена упразднённой llava-1.5-7b-hf на moondream3.1-9B-A2B
 async function askAIWithImage(env, prompt, imageBase64) {
-  // Пробуем модель для изображений, если не получится — откатываемся к тексту
   try {
-    const response = await env.AI.run("@cf/llava-hf/llava-1.5-7b-hf", {
-      image: [...new Uint8Array(await (await fetch(
-        `data:image/jpeg;base64,${imageBase64}`
-      )).arrayBuffer())],
+    // Декодируем base64 в Uint8Array для передачи в модель
+    const binaryString = atob(imageBase64);
+    const bytes = new Uint8Array(binaryString.length);
+    for (let i = 0; i < binaryString.length; i++) {
+      bytes[i] = binaryString.charCodeAt(i);
+    }
+
+    const response = await env.AI.run("@cf/moondream/moondream3.1-9B-A2B", {
+      image: [...bytes],
       prompt: prompt,
       max_tokens: 512,
     });
@@ -145,6 +146,8 @@ async function downloadAsBase64(url) {
   const buffer = await res.arrayBuffer();
   const bytes = new Uint8Array(buffer);
   let binary = "";
-  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
   return btoa(binary);
 }
